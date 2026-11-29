@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>عروض الأسعار</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="page">
+      <header class="topbar">
+        <div>
+          <h1>عروض الأسعار</h1>
+          <p>إدارة عروض الأسعار بسهولة: إضافة، تعديل، وحذف</p>
+        </div>
+        <div class="actions">
+          <input id="excelFileInput" type="file" accept=".xlsx,.xls,.csv" hidden />
+          <button id="importBtn" type="button" class="ghost-btn">فتح Excel</button>
+          <button id="exportBtn" type="button" class="secondary-btn">تنزيل Excel</button>
+          <button id="addBtn" type="button" class="primary-btn">إضافة عرض جديد</button>
+        </div>
+      </header>
+
+      <section class="stats">
+        <article class="stat-card">
+          <span>عدد الشركات</span>
+          <strong id="companiesCount">0</strong>
+        </article>
+        <article class="stat-card">
+          <span>إجمالي عروض الأسعار</span>
+          <strong id="totalPrice">0 ج.م</strong>
+        </article>
+      </section>
+
+      <section class="panel">
+        <div class="panel-toolbar">
+          <input
+            id="searchInput"
+            type="search"
+            placeholder="ابحث باسم الشركة أو الخدمة أو رقم التواصل..."
+          />
+        </div>
+
+        <div id="emptyState" class="empty-state hidden">
+          <h2>لا توجد عروض بعد</h2>
+          <p>ابدأ بإضافة أول عرض سعر من الزر أعلاه.</p>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>م</th>
+                <th>اسم الشركة</th>
+                <th>لينك الصفحة</th>
+                <th>رقم التواصل</th>
+                <th>الخدمة المطلوبة</th>
+                <th>عرض السعر (ج.م)</th>
+                <th>إجراءات</th>
+              </tr>
+            </thead>
+            <tbody id="recordsBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <div id="modal" class="modal hidden" aria-hidden="true">
+      <div class="modal-backdrop" data-close="true"></div>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+        <div class="modal-header">
+          <h2 id="modalTitle">إضافة عرض جديد</h2>
+          <button type="button" class="icon-btn" data-close="true" aria-label="إغلاق">×</button>
+        </div>
+
+        <form id="recordForm" class="form-grid">
+          <input id="recordId" type="hidden" />
+
+          <label>
+            <span>اسم الشركة</span>
+            <input id="company" type="text" required placeholder="مثال: شركة النور للتجارة" />
+          </label>
+
+          <label>
+            <span>لينك الصفحة</span>
+            <input id="link" type="url" placeholder="https://..." />
+          </label>
+
+          <label>
+            <span>رقم التواصل</span>
+            <input id="phone" type="text" inputmode="numeric" placeholder="01012345678" />
+          </label>
+
+          <label>
+            <span>عرض السعر (ج.م)</span>
+            <input id="price" type="number" min="0" step="0.01" required placeholder="5000" />
+          </label>
+
+          <label class="full-width">
+            <span>الخدمة المطلوبة</span>
+            <input id="service" type="text" required placeholder="تصميم وإدارة صفحة سوشيال ميديا" />
+          </label>
+
+          <div class="form-actions full-width">
+            <button type="button" class="ghost-btn" data-close="true">إلغاء</button>
+            <button type="submit" class="primary-btn">حفظ</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <script src="./app.js"></script>
+  </body>
+</html>
