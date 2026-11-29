@@ -1,4 +1,4 @@
-const STORAGE_KEY = "pricing-quotes-v1";
+const API_BASE = "/api";
 
 const recordsBody = document.getElementById("recordsBody");
 const emptyState = document.getElementById("emptyState");
@@ -8,6 +8,7 @@ const searchInput = document.getElementById("searchInput");
 const modal = document.getElementById("modal");
 const modalTitle = document.getElementById("modalTitle");
 const recordForm = document.getElementById("recordForm");
+const excelFileInput = document.getElementById("excelFileInput");
 
 const fields = {
   id: document.getElementById("recordId"),
@@ -18,42 +19,39 @@ const fields = {
   price: document.getElementById("price"),
 };
 
-let records = loadRecords();
-
-function createId() {
-  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-}
-
-function loadRecords() {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      return JSON.parse(saved);
-    }
-  } catch (error) {
-    console.error(error);
-  }
-
-  return [
-    {
-      id: createId(),
-      company: "شركة النور للتجارة",
-      link: "https://facebook.com/alnoor.trading",
-      phone: "01012345678",
-      service: "تصميم وإدارة صفحة سوشيال ميديا",
-      price: 5000,
-    },
-  ];
-}
-
-function saveRecords() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
-}
+let records = [];
 
 function formatPrice(value) {
   return `${new Intl.NumberFormat("en-US", {
     maximumFractionDigits: 2,
   }).format(Number(value) || 0)} ج.م`;
+}
+
+async function api(path, options = {}) {
+  const response = await fetch(`${API_BASE}${path}`, options);
+  if (!response.ok) {
+    let message = "حصل خطأ أثناء الاتصال بقاعدة بيانات Excel";
+    try {
+      const data = await response.json();
+      if (data.error) {
+        message = data.error;
+      }
+    } catch (error) {
+      // ignore parse errors
+    }
+    throw new Error(message);
+  }
+
+  if (response.status === 204) {
+    return null;
+  }
+
+  return response.json();
+}
+
+async function loadRecords() {
+  records = await api("/records");
+  renderRecords();
 }
 
 function openModal(record = null) {
@@ -150,11 +148,10 @@ function renderRecords() {
   updateSummary();
 }
 
-function upsertRecord(event) {
+async function upsertRecord(event) {
   event.preventDefault();
 
   const payload = {
-    id: fields.id.value || createId(),
     company: fields.company.value.trim(),
     link: fields.link.value.trim(),
     phone: fields.phone.value.trim(),
@@ -162,21 +159,30 @@ function upsertRecord(event) {
     price: Number(fields.price.value || 0),
   };
 
-  const existingIndex = records.findIndex((record) => record.id === payload.id);
+  try {
+    if (fields.id.value) {
+      records = await api(`/records/${fields.id.value}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    } else {
+      records = await api("/records", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    }
 
-  if (existingIndex >= 0) {
-    records[existingIndex] = payload;
-  } else {
-    records.unshift(payload);
+    closeModal();
+    renderRecords();
+  } catch (error) {
+    window.alert(error.message);
   }
-
-  saveRecords();
-  closeModal();
-  renderRecords();
 }
 
-function deleteRecord(id) {
-  const record = records.find((item) => item.id === id);
+async function deleteRecord(id) {
+  const record = records.find((item) => String(item.id) === String(id));
   if (!record) {
     return;
   }
@@ -186,182 +192,48 @@ function deleteRecord(id) {
     return;
   }
 
-  records = records.filter((item) => item.id !== id);
-  saveRecords();
-  renderRecords();
-}
-
-const excelFileInput = document.getElementById("excelFileInput");
-
-const COLUMN_HEADERS = {
-  index: "م",
-  company: "اسم الشركة",
-  link: "لينك الصفحة",
-  phone: "رقم التواصل",
-  service: "الخدمة المطلوبة",
-  price: "عرض السعر (ج.م)",
-};
-
-function normalizeHeader(value) {
-  return String(value || "")
-    .trim()
-    .replace(/\s+/g, " ")
-    .toLowerCase();
-}
-
-function findColumnIndex(headers, aliases) {
-  const normalizedHeaders = headers.map(normalizeHeader);
-  const normalizedAliases = aliases.map(normalizeHeader);
-
-  return normalizedHeaders.findIndex((header) =>
-    normalizedAliases.some((alias) => header === alias || header.includes(alias))
-  );
+  try {
+    records = await api(`/records/${id}`, { method: "DELETE" });
+    renderRecords();
+  } catch (error) {
+    window.alert(error.message);
+  }
 }
 
 function exportToExcel() {
-  if (typeof XLSX === "undefined") {
-    window.alert("مكتبة Excel غير متاحة حاليًا. تأكد من الاتصال بالإنترنت ثم أعد المحاولة.");
-    return;
-  }
-
-  if (records.length === 0) {
-    window.alert("لا توجد بيانات لتنزيلها.");
-    return;
-  }
-
-  const rows = [
-    [
-      COLUMN_HEADERS.index,
-      COLUMN_HEADERS.company,
-      COLUMN_HEADERS.link,
-      COLUMN_HEADERS.phone,
-      COLUMN_HEADERS.service,
-      COLUMN_HEADERS.price,
-    ],
-    ...records.map((record, index) => [
-      index + 1,
-      record.company,
-      record.link || "",
-      record.phone || "",
-      record.service,
-      Number(record.price) || 0,
-    ]),
-    [],
-    ["", "", "", "", "إجمالي عروض الأسعار", records.reduce((sum, record) => sum + Number(record.price || 0), 0)],
-    ["", "", "", "", "عدد الشركات", records.length],
-  ];
-
-  const worksheet = XLSX.utils.aoa_to_sheet(rows);
-  worksheet["!cols"] = [
-    { wch: 6 },
-    { wch: 28 },
-    { wch: 40 },
-    { wch: 18 },
-    { wch: 32 },
-    { wch: 18 },
-  ];
-
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, "عروض الأسعار");
-  XLSX.writeFile(workbook, `عروض_الأسعار_${new Date().toISOString().slice(0, 10)}.xlsx`);
-}
-
-function parseImportedRows(sheetRows) {
-  if (!sheetRows.length) {
-    return [];
-  }
-
-  const headerRowIndex = sheetRows.findIndex((row) =>
-    row.some((cell) => {
-      const value = normalizeHeader(cell);
-      return value.includes("اسم الشركة") || value.includes("company");
-    })
-  );
-
-  if (headerRowIndex === -1) {
-    throw new Error("لم يتم العثور على أعمدة الملف المتوقعة.");
-  }
-
-  const headers = sheetRows[headerRowIndex];
-  const companyIndex = findColumnIndex(headers, ["اسم الشركة", "company"]);
-  const linkIndex = findColumnIndex(headers, ["لينك الصفحة", "لينك", "link"]);
-  const phoneIndex = findColumnIndex(headers, ["رقم التواصل", "التواصل", "phone"]);
-  const serviceIndex = findColumnIndex(headers, ["الخدمة المطلوبة", "الخدمة", "service"]);
-  const priceIndex = findColumnIndex(headers, ["عرض السعر", "السعر", "price"]);
-
-  if (companyIndex === -1 || serviceIndex === -1 || priceIndex === -1) {
-    throw new Error("الملف لازم يحتوي على: اسم الشركة، الخدمة المطلوبة، وعرض السعر.");
-  }
-
-  return sheetRows
-    .slice(headerRowIndex + 1)
-    .map((row) => {
-      const company = String(row[companyIndex] || "").trim();
-      const service = String(row[serviceIndex] || "").trim();
-      const priceRaw = row[priceIndex];
-      const price = Number(String(priceRaw ?? "").replace(/,/g, "").trim()) || 0;
-
-      if (!company && !service && !price) {
-        return null;
-      }
-
-      if (!company) {
-        return null;
-      }
-
-      return {
-        id: createId(),
-        company,
-        link: String(row[linkIndex] || "").trim(),
-        phone: String(row[phoneIndex] || "").trim(),
-        service: service || "-",
-        price,
-      };
-    })
-    .filter(Boolean);
+  window.location.href = `${API_BASE}/export`;
 }
 
 async function importFromExcel(file) {
-  if (typeof XLSX === "undefined") {
-    window.alert("مكتبة Excel غير متاحة حاليًا. تأكد من الاتصال بالإنترنت ثم أعد المحاولة.");
-    return;
-  }
-
-  try {
-    const buffer = await file.arrayBuffer();
-    const workbook = XLSX.read(buffer, { type: "array" });
-    const firstSheetName = workbook.SheetNames[0];
-    const worksheet = workbook.Sheets[firstSheetName];
-    const sheetRows = XLSX.utils.sheet_to_json(worksheet, {
-      header: 1,
-      defval: "",
-      raw: false,
-    });
-
-    const importedRecords = parseImportedRows(sheetRows);
-
-    if (!importedRecords.length) {
-      window.alert("الملف مفتوح، لكن مفيش بيانات صالحة داخله.");
+  if (records.length > 0) {
+    const confirmed = window.confirm(
+      "هيتبدل بيانات ملف Excel داخل المشروع ببيانات الملف المختار. هل تريد المتابعة؟"
+    );
+    if (!confirmed) {
       return;
     }
+  }
 
-    if (records.length > 0) {
-      const confirmed = window.confirm(
-        `هيتبدل البيانات الحالية ببيانات الملف (${importedRecords.length} صف). هل تريد المتابعة؟`
-      );
-      if (!confirmed) {
-        return;
-      }
+  const formData = new FormData();
+  formData.append("file", file);
+
+  try {
+    const response = await fetch(`${API_BASE}/import`, {
+      method: "POST",
+      body: formData,
+    });
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || "فشل استيراد الملف");
     }
 
-    records = importedRecords;
-    saveRecords();
+    records = await response.json();
     searchInput.value = "";
     renderRecords();
-    window.alert(`تم استيراد ${importedRecords.length} صف بنجاح.`);
+    window.alert(`تم حفظ ${records.length} صف داخل data/quotes.xlsx`);
   } catch (error) {
-    console.error(error);
-    window.alert(error.message || "حصل خطأ أثناء قراءة ملف Excel.");
+    window.alert(error.message);
   }
 }
 
@@ -380,7 +252,6 @@ excelFileInput.addEventListener("change", async (event) => {
 });
 
 recordForm.addEventListener("submit", upsertRecord);
-
 searchInput.addEventListener("input", renderRecords);
 
 modal.addEventListener("click", (event) => {
@@ -398,7 +269,7 @@ recordsBody.addEventListener("click", (event) => {
   const { action, id } = button.dataset;
 
   if (action === "edit") {
-    const record = records.find((item) => item.id === id);
+    const record = records.find((item) => String(item.id) === String(id));
     openModal(record);
   }
 
@@ -413,4 +284,11 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-renderRecords();
+loadRecords().catch((error) => {
+  emptyState.classList.remove("hidden");
+  document.querySelector(".table-wrap").classList.add("hidden");
+  emptyState.querySelector("h2").textContent = "تعذر تحميل قاعدة البيانات";
+  emptyState.querySelector("p").textContent =
+    "شغّل السيرفر بالأمر: python3 server.py ثم افتح http://127.0.0.1:4173";
+  window.alert(error.message);
+});

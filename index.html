@@ -11,11 +11,11 @@
       <header class="topbar">
         <div>
           <h1>عروض الأسعار</h1>
-          <p>إدارة عروض الأسعار بسهولة: إضافة، تعديل، وحذف</p>
+          <p>قاعدة البيانات: <code>data/quotes.xlsx</code></p>
         </div>
         <div class="actions">
           <input id="excelFileInput" type="file" accept=".xlsx,.xls,.csv" hidden />
-          <button id="importBtn" type="button" class="ghost-btn">فتح Excel</button>
+          <button id="importBtn" type="button" class="ghost-btn">استبدال من Excel</button>
           <button id="exportBtn" type="button" class="secondary-btn">تنزيل Excel</button>
           <button id="addBtn" type="button" class="primary-btn">إضافة عرض جديد</button>
         </div>
@@ -109,7 +109,6 @@
       </div>
     </div>
 
-    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <script src="./app.js"></script>
   </body>
 </html>
