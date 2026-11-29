@@ -1,4 +1,7 @@
-const API_BASE = "/api";
+const SUPABASE_URL = "https://zskuxakltnlcbsthpyhy.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY =
+  "sb_publishable_yAAKCsq5j7BkL05v5k_f9A_fTV5h84_";
+const TABLE_NAME = "price_quotes";
 
 const recordsBody = document.getElementById("recordsBody");
 const emptyState = document.getElementById("emptyState");
@@ -20,6 +23,10 @@ const fields = {
 };
 
 let records = [];
+const supabaseClient = window.supabase.createClient(
+  SUPABASE_URL,
+  SUPABASE_PUBLISHABLE_KEY
+);
 
 function formatPrice(value) {
   return `${new Intl.NumberFormat("en-US", {
@@ -27,31 +34,118 @@ function formatPrice(value) {
   }).format(Number(value) || 0)} ج.م`;
 }
 
-async function api(path, options = {}) {
-  const response = await fetch(`${API_BASE}${path}`, options);
-  if (!response.ok) {
-    let message = "حصل خطأ أثناء الاتصال بقاعدة بيانات Excel";
-    try {
-      const data = await response.json();
-      if (data.error) {
-        message = data.error;
+function normalizeHeader(value) {
+  return String(value || "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+}
+
+function findColumnIndex(headers, aliases) {
+  const normalizedHeaders = headers.map(normalizeHeader);
+  const normalizedAliases = aliases.map(normalizeHeader);
+
+  return normalizedHeaders.findIndex((header) =>
+    normalizedAliases.some((alias) => header === alias || header.includes(alias))
+  );
+}
+
+function parseImportedRows(sheetRows) {
+  if (!sheetRows.length) {
+    return [];
+  }
+
+  const headerRowIndex = sheetRows.findIndex((row) =>
+    row.some((cell) => {
+      const value = normalizeHeader(cell);
+      return value.includes("اسم الشركة") || value.includes("company");
+    })
+  );
+
+  if (headerRowIndex === -1) {
+    throw new Error("لم يتم العثور على أعمدة الملف المتوقعة.");
+  }
+
+  const headers = sheetRows[headerRowIndex];
+  const companyIndex = findColumnIndex(headers, ["اسم الشركة", "company"]);
+  const linkIndex = findColumnIndex(headers, ["لينك الصفحة", "لينك", "link"]);
+  const phoneIndex = findColumnIndex(headers, ["رقم التواصل", "التواصل", "phone"]);
+  const serviceIndex = findColumnIndex(headers, ["الخدمة المطلوبة", "الخدمة", "service"]);
+  const priceIndex = findColumnIndex(headers, ["عرض السعر", "السعر", "price"]);
+
+  if (companyIndex === -1 || serviceIndex === -1 || priceIndex === -1) {
+    throw new Error("الملف لازم يحتوي على: اسم الشركة، الخدمة المطلوبة، وعرض السعر.");
+  }
+
+  return sheetRows
+    .slice(headerRowIndex + 1)
+    .map((row) => {
+      const company = String(row[companyIndex] || "").trim();
+      const service = String(row[serviceIndex] || "").trim();
+      const price = Number(String(row[priceIndex] ?? "").replace(/,/g, "").trim()) || 0;
+
+      if (!company || company === "إجمالي عروض الأسعار" || company === "عدد الشركات") {
+        return null;
       }
-    } catch (error) {
-      // ignore parse errors
-    }
-    throw new Error(message);
-  }
 
-  if (response.status === 204) {
-    return null;
-  }
-
-  return response.json();
+      return {
+        company,
+        link: String(row[linkIndex] || "").trim(),
+        phone: String(row[phoneIndex] || "").trim(),
+        service: service || "-",
+        price,
+      };
+    })
+    .filter(Boolean);
 }
 
 async function loadRecords() {
-  records = await api("/records");
+  const { data, error } = await supabaseClient
+    .from(TABLE_NAME)
+    .select("*")
+    .order("created_at", { ascending: false });
+
+  if (error) {
+    throw new Error(error.message || "تعذر تحميل بيانات Supabase");
+  }
+
+  records = data || [];
   renderRecords();
+}
+
+async function replaceAllRecords(nextRecords) {
+  const { data: existingRows, error: existingError } = await supabaseClient
+    .from(TABLE_NAME)
+    .select("id");
+
+  if (existingError) {
+    throw new Error(existingError.message || "تعذر قراءة السجلات الحالية");
+  }
+
+  const existingIds = (existingRows || []).map((row) => row.id);
+  for (let index = 0; index < existingIds.length; index += 500) {
+    const chunk = existingIds.slice(index, index + 500);
+    if (!chunk.length) {
+      continue;
+    }
+
+    const { error } = await supabaseClient.from(TABLE_NAME).delete().in("id", chunk);
+    if (error) {
+      throw new Error(error.message || "تعذر حذف السجلات الحالية");
+    }
+  }
+
+  for (let index = 0; index < nextRecords.length; index += 500) {
+    const chunk = nextRecords.slice(index, index + 500);
+    if (!chunk.length) {
+      continue;
+    }
+
+    const { error } = await supabaseClient.from(TABLE_NAME).insert(chunk);
+    if (error) {
+      throw new Error(error.message || "تعذر إدخال السجلات الجديدة");
+    }
+  }
 }
 
 function openModal(record = null) {
@@ -161,23 +255,24 @@ async function upsertRecord(event) {
 
   try {
     if (fields.id.value) {
-      records = await api(`/records/${fields.id.value}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
+      const { error } = await supabaseClient
+        .from(TABLE_NAME)
+        .update(payload)
+        .eq("id", fields.id.value);
+      if (error) {
+        throw error;
+      }
     } else {
-      records = await api("/records", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
+      const { error } = await supabaseClient.from(TABLE_NAME).insert(payload);
+      if (error) {
+        throw error;
+      }
     }
 
     closeModal();
-    renderRecords();
+    await loadRecords();
   } catch (error) {
-    window.alert(error.message);
+    window.alert(error.message || "فشل حفظ السجل");
   }
 }
 
@@ -193,47 +288,91 @@ async function deleteRecord(id) {
   }
 
   try {
-    records = await api(`/records/${id}`, { method: "DELETE" });
-    renderRecords();
+    const { error } = await supabaseClient.from(TABLE_NAME).delete().eq("id", id);
+    if (error) {
+      throw error;
+    }
+
+    await loadRecords();
   } catch (error) {
-    window.alert(error.message);
+    window.alert(error.message || "فشل حذف السجل");
   }
 }
 
 function exportToExcel() {
-  window.location.href = `${API_BASE}/export`;
+  if (typeof XLSX === "undefined") {
+    window.alert("مكتبة Excel غير متاحة حاليًا.");
+    return;
+  }
+
+  const rows = [
+    ["م", "اسم الشركة", "لينك الصفحة", "رقم التواصل", "الخدمة المطلوبة", "عرض السعر (ج.م)"],
+    ...records.map((record, index) => [
+      index + 1,
+      record.company,
+      record.link || "",
+      record.phone || "",
+      record.service || "",
+      Number(record.price) || 0,
+    ]),
+    [],
+    ["", "", "", "", "إجمالي عروض الأسعار", records.reduce((sum, record) => sum + Number(record.price || 0), 0)],
+    ["", "", "", "", "عدد الشركات", records.length],
+  ];
+
+  const worksheet = XLSX.utils.aoa_to_sheet(rows);
+  worksheet["!cols"] = [
+    { wch: 6 },
+    { wch: 28 },
+    { wch: 40 },
+    { wch: 18 },
+    { wch: 32 },
+    { wch: 18 },
+  ];
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, "عروض الأسعار");
+  XLSX.writeFile(workbook, `عروض_الأسعار_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
 async function importFromExcel(file) {
+  if (typeof XLSX === "undefined") {
+    window.alert("مكتبة Excel غير متاحة حاليًا.");
+    return;
+  }
+
   if (records.length > 0) {
     const confirmed = window.confirm(
-      "هيتبدل بيانات ملف Excel داخل المشروع ببيانات الملف المختار. هل تريد المتابعة؟"
+      "هيتبدل محتوى Supabase الحالي ببيانات الملف المختار. هل تريد المتابعة؟"
     );
     if (!confirmed) {
       return;
     }
   }
 
-  const formData = new FormData();
-  formData.append("file", file);
-
   try {
-    const response = await fetch(`${API_BASE}/import`, {
-      method: "POST",
-      body: formData,
+    const buffer = await file.arrayBuffer();
+    const workbook = XLSX.read(buffer, { type: "array" });
+    const firstSheetName = workbook.SheetNames[0];
+    const worksheet = workbook.Sheets[firstSheetName];
+    const sheetRows = XLSX.utils.sheet_to_json(worksheet, {
+      header: 1,
+      defval: "",
+      raw: false,
     });
 
-    if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      throw new Error(data.error || "فشل استيراد الملف");
+    const importedRecords = parseImportedRows(sheetRows);
+    if (!importedRecords.length) {
+      window.alert("الملف مفتوح، لكن مفيش بيانات صالحة داخله.");
+      return;
     }
 
-    records = await response.json();
+    await replaceAllRecords(importedRecords);
     searchInput.value = "";
-    renderRecords();
-    window.alert(`تم حفظ ${records.length} صف داخل data/quotes.xlsx`);
+    await loadRecords();
+    window.alert(`تم حفظ ${records.length} صف داخل Supabase`);
   } catch (error) {
-    window.alert(error.message);
+    window.alert(error.message || "فشل استيراد الملف");
   }
 }
 
@@ -289,6 +428,6 @@ loadRecords().catch((error) => {
   document.querySelector(".table-wrap").classList.add("hidden");
   emptyState.querySelector("h2").textContent = "تعذر تحميل قاعدة البيانات";
   emptyState.querySelector("p").textContent =
-    "شغّل السيرفر بالأمر: python3 server.py ثم افتح http://127.0.0.1:4173";
-  window.alert(error.message);
+    "تأكد من إعدادات Supabase واتصال الإنترنت ثم أعد المحاولة.";
+  window.alert(error.message || "تعذر الاتصال بـ Supabase");
 });

@@ -11,7 +11,7 @@
       <header class="topbar">
         <div>
           <h1>عروض الأسعار</h1>
-          <p>قاعدة البيانات: <code>data/quotes.xlsx</code></p>
+          <p>التخزين على Supabase مع إمكانية سحب البيانات كـ Excel</p>
         </div>
         <div class="actions">
           <input id="excelFileInput" type="file" accept=".xlsx,.xls,.csv" hidden />
@@ -109,6 +109,8 @@
       </div>
     </div>
 
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <script src="./app.js"></script>
   </body>
 </html>
